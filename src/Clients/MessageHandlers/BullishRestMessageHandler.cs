@@ -24,11 +24,17 @@ namespace Bullish.Net.Clients.MessageHandlers
             if (parseError != null)
                 return parseError;
 
-            var code = document!.RootElement.TryGetProperty("code", out var codeProp) ? codeProp.GetString() : null;
-            var msg = document.RootElement.TryGetProperty("message", out var msgProp) ? msgProp.GetString() : null;
-
-            var errorInfo = new ErrorInfo(ErrorType.Unknown, msg ?? String.Empty);
-            return new ServerError(code ?? String.Empty, errorInfo, null);
+            using (document)
+            {
+                var response = document!.RootElement;
+                var code = response.TryGetProperty("errorCode", out var codeProp) || response.TryGetProperty("code", out codeProp)
+                    ? codeProp.ValueKind == JsonValueKind.String ? codeProp.GetString() : codeProp.GetRawText()
+                    : null;
+                var message = response.TryGetProperty("message", out var messageProp) || response.TryGetProperty("errorCodeName", out messageProp)
+                    ? messageProp.GetString()
+                    : null;
+                return new ServerError(code ?? String.Empty, new ErrorInfo(ErrorType.Unknown, message ?? String.Empty), null);
+            }
         }
     }
 }

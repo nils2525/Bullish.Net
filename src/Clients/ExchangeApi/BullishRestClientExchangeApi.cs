@@ -86,7 +86,7 @@ namespace Bullish.Net.Clients.ExchangeApi
         internal async Task<HttpResult<T>> SendToAddressAsync<T>(string baseAddress, RequestDefinition definition, Parameters? parameters, CancellationToken cancellationToken, int? weight = null) where T : class
         {
             if (definition.Authenticated && definition.Path != "/v1/users/hmac/login" && AuthenticationProvider != null)
-                await AuthenticationProvider!.EnsureAuthorizedAsync(ClientOptions.Environment).ConfigureAwait(false);
+                await AuthenticationProvider.EnsureAuthorizedAsync(ClientOptions.Environment, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             definition.BaseAddress = baseAddress;
             var result = await base.SendAsync<T>(definition, parameters, cancellationToken, null, weight).ConfigureAwait(false);

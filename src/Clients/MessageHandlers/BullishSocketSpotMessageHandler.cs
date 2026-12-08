@@ -29,10 +29,6 @@ namespace Bullish.Net.Clients.MessageHandlers
 
         /// <inheritdoc />
         protected override MessageTypeDefinition[] TypeEvaluators { get; } = [
-            new MessageTypeDefinition {
-                Fields = [new PropertyFieldReference("error")],
-                StaticIdentifier = "error"
-            },
             new MessageTypeDefinition {                
                 Fields = [new PropertyFieldReference("id")],
                 TypeIdentifierCallback = x => x.FieldValue("id")!,

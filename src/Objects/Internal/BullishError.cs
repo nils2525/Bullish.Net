@@ -29,6 +29,6 @@ namespace Bullish.Net.Objects.Internal
         /// ["<c>message</c>"] Error message
         /// </summary>
         [JsonPropertyName("message")]
-        public string Message { get; set; } = string.Empty;
+        public string? Message { get; set; }
     }
 }

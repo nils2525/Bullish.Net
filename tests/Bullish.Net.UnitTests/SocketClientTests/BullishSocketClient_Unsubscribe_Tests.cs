@@ -12,7 +12,9 @@ namespace Bullish.Net.UnitTests.SocketClientTests;
 public class BullishSocketClient_Unsubscribe_Tests
 {
     [TestMethod]
-    public async Task UnsubscribeAsync_LateSuccessIsHandledAndUnexpectedResponsesStillWarn()
+    [DataRow("Successfully unsubscribed", "200")]
+    [DataRow("Successfully unsubscribed (anonymousTrades BTCUSDC)", "\"200\"")]
+    public async Task UnsubscribeAsync_LateSuccessIsHandledAndUnexpectedResponsesStillWarn(string message, string responseCode)
     {
         using var warnings = new WarningLog();
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(warnings));
@@ -35,8 +37,14 @@ public class BullishSocketClient_Unsubscribe_Tests
         // The second subscription keeps the shared socket open. Send the acknowledgement after unsubscribe completes.
         await client.UnsubscribeAsync(first.Data).WaitAsync(TimeSpan.FromSeconds(3));
         Assert.IsNotNull(unsubscribeId);
-        socket.InvokeMessage($$$"""{"jsonrpc":"2.0","id":"{{{unsubscribeId}}}","result":{"message":"Successfully unsubscribed","responseCode":200,"responseCodeName":"OK"}}""");
+        // Tick and trades acknowledgements observed on Bullish use different message and response-code formats.
+        socket.InvokeMessage($$$"""{"jsonrpc":"2.0","id":"{{{unsubscribeId}}}","result":{"message":"{{{message}}}","responseCode":{{{responseCode}}},"responseCodeName":"OK"}}""");
         Assert.IsFalse(warnings.Messages.Any(m => m.Contains($"identifier {unsubscribeId}.")));
+
+        socket.InvokeMessage("""{"type":"update","dataType":"V1TAAnonymousTradeUpdate","data":{"symbol":"BTCUSDC","trades":[]}}""");
+        socket.InvokeMessage("""{"type":"update","dataType":"V1TAAnonymousTradeUpdate","data":{"symbol":"NEVER-SUBSCRIBED","trades":[]}}""");
+        Assert.IsFalse(warnings.Messages.Any(m => m.Contains("TopicFilter: BTCUSDC", StringComparison.Ordinal)));
+        Assert.IsTrue(warnings.Messages.Any(m => m.Contains("TopicFilter: NEVER-SUBSCRIBED", StringComparison.Ordinal)));
 
         socket.InvokeMessage("""{"jsonrpc":"2.0","id":"123456","result":{"message":"Successfully subscribed","responseCode":200,"responseCodeName":"OK"}}""");
         socket.InvokeMessage("""{"jsonrpc":"2.0","id":"123457","result":{"message":"Successfully unsubscribed","responseCode":400,"responseCodeName":"ERROR"}}""");

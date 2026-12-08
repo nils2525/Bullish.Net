@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Bullish.Net.Objects.Models;
 
@@ -21,13 +22,13 @@ namespace Bullish.Net.Converters
                 {
                     throw new JsonException("Expected a string value for the price.");
                 }
-                var price = decimal.Parse(reader.GetString() ?? "0");
+                var price = decimal.Parse(reader.GetString() ?? "0", CultureInfo.InvariantCulture);
 
                 if (!reader.Read() || reader.TokenType != JsonTokenType.String)
                 {
                     throw new JsonException("Expected a string value for the quantity.");
                 }
-                var quantity = decimal.Parse(reader.GetString() ?? "0");
+                var quantity = decimal.Parse(reader.GetString() ?? "0", CultureInfo.InvariantCulture);
 
                 bookEntries.Add(new BullishOrderBookEntry { Price = price, Quantity = quantity });
             }
@@ -40,8 +41,8 @@ namespace Bullish.Net.Converters
             writer.WriteStartArray();
             foreach (var entry in value)
             {
-                writer.WriteStringValue(entry.Price.ToString());
-                writer.WriteStringValue(entry.Quantity.ToString());
+                writer.WriteStringValue(entry.Price.ToString(CultureInfo.InvariantCulture));
+                writer.WriteStringValue(entry.Quantity.ToString(CultureInfo.InvariantCulture));
             }
             writer.WriteEndArray();
         }

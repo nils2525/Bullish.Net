@@ -1,4 +1,5 @@
 using Bullish.Net.Objects.Internal;
+using Bullish.Net.Clients.ExchangeApi;
 using CryptoExchange.Net.Objects;
 using CryptoExchange.Net.Sockets;
 using CryptoExchange.Net.Sockets.Default;
@@ -7,8 +8,15 @@ using CryptoExchange.Net.Sockets.Default.Routing;
 
 namespace Bullish.Net.Objects.Sockets.Subscriptions
 {
+    /// <summary>Exposes the account associated with a private Bullish subscription.</summary>
+    internal interface IBullishAccountSubscription
+    {
+        /// <summary>Gets the trading account ID, if any.</summary>
+        string? TradingAccountId { get; }
+    }
+
     /// <inheritdoc />
-    internal class BullishSubscription<T> : Subscription
+    internal class BullishSubscription<T> : Subscription, IBullishAccountSubscription
     {
         #region Fields
         private readonly string _channel;
@@ -17,6 +25,9 @@ namespace Bullish.Net.Objects.Sockets.Subscriptions
         private readonly bool _serverSideUnsubscribe;
         private readonly Action<DateTime, string?, BullishSubscriptionEvent<T>> _handler;
         #endregion
+
+        /// <inheritdoc />
+        string? IBullishAccountSubscription.TradingAccountId => _tradingAccountId;
 
         #region Constructors
         /// <summary>
@@ -76,6 +87,9 @@ namespace Bullish.Net.Objects.Sockets.Subscriptions
         {
             if (!_serverSideUnsubscribe)
                 return null;
+
+            if (_symbol != null && Topic != null && connection.ApiClient is BullishSocketClientExchangeApi client)
+                client.TrackReleasedTopic(connection, Topic);
 
             var parameters = new Parameters(BullishExchange._parameterSerializationSettings)
             {

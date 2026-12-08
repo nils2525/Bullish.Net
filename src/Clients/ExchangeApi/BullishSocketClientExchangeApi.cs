@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Bullish.Net.Clients.MessageHandlers;
 using Bullish.Net.ExtensionMethods;
@@ -29,6 +31,9 @@ namespace Bullish.Net.Clients.ExchangeApi
     /// </summary>
     internal partial class BullishSocketClientExchangeApi : SocketApiClient<BullishEnvironment, BullishAuthenticationProvider, HMACCredential>, IBullishSocketClientExchangeApi
     {
+        private const string PrivateDataPath = "/trading-api/v1/private-data";
+        private readonly ConditionalWeakTable<SocketConnection, ConcurrentDictionary<string, long>> _recentlyUnsubscribedTopics = new();
+
         public new BullishSocketOptions ClientOptions => (BullishSocketOptions)base.ClientOptions;
 
         #region constructor/destructor
@@ -46,6 +51,28 @@ namespace Bullish.Net.Clients.ExchangeApi
 
         #region Subscriptions
 
+        private bool IsLateUpdateForReleasedTopic(SocketConnection connection, string typeIdentifier, ReadOnlySpan<byte> data)
+        {
+            if (!_recentlyUnsubscribedTopics.TryGetValue(connection, out var topics))
+                return false;
+
+            try
+            {
+                // A market update can already be in flight when the unsubscribe request is sent.
+                using var document = JsonDocument.Parse(data.ToArray());
+                return document.RootElement.TryGetProperty("data", out var payload)
+                    && payload.ValueKind == JsonValueKind.Object
+                    && payload.TryGetProperty("symbol", out var symbol)
+                    && symbol.ValueKind == JsonValueKind.String
+                    && topics.TryGetValue($"{typeIdentifier}#{symbol.GetString()}", out var deadline)
+                    && System.Environment.TickCount64 <= deadline;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
         /// <inheritdoc />
         protected override IMessageSerializer CreateSerializer()
             => new SystemTextJsonMessageSerializer(SerializerOptions.WithConverters(BullishExchange.SerializerContext));
@@ -54,21 +81,34 @@ namespace Bullish.Net.Clients.ExchangeApi
         protected override BullishAuthenticationProvider CreateAuthenticationProvider(HMACCredential credentials)
             => new BullishAuthenticationProvider(credentials, ClientOptions.Proxy);
 
+        /// <inheritdoc />
+        protected override Task HandleConnectRateLimitedAsync()
+        {
+            // CEN reuses one RetryAfterGuard per gate, including its original request type.
+            // A separate connection guard preserves handshake backoff after a REST rate limit.
+            if (ClientOptions.RateLimiterEnabled && ClientOptions.ConnectDelayAfterRateLimited is { } delay)
+                BullishExchange.RateLimiter.DelayConnections(delay);
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
         public override ISocketMessageHandler CreateMessageConverter(WebSocketMessageType messageType)
             => new BullishSocketSpotMessageHandler();
 
         /// <inheritdoc />
         protected override bool HandleUnhandledMessage(SocketConnection connection, string typeIdentifier, ReadOnlySpan<byte> data)
         {
-            // Unsubscribe is sent without waiting, so its acknowledgement can arrive after the query is gone.
             if (!long.TryParse(typeIdentifier, out _))
-                return false;
+                return IsLateUpdateForReleasedTopic(connection, typeIdentifier, data);
 
             try
             {
+                // Unsubscribe is sent without waiting, so its acknowledgement can arrive after the query is gone.
                 var response = JsonSerializer.Deserialize<BullishSocketResponse>(data, SerializerOptions.WithConverters(BullishExchange.SerializerContext));
-                return response is { Error: null, Result: { ResponseCode: 200, ResponseCodeName: "OK", Message: "Successfully unsubscribed" } }
-                    && response.Id == typeIdentifier;
+                return response is { Error: null, Result: { ResponseCode: 200, ResponseCodeName: "OK", Message: { } message } }
+                    && response.Id == typeIdentifier
+                    && (message == "Successfully unsubscribed" || message.StartsWith("Successfully unsubscribed (", StringComparison.Ordinal) && message.EndsWith(')'));
             }
             catch (JsonException)
             {
@@ -76,28 +116,46 @@ namespace Bullish.Net.Clients.ExchangeApi
             }
         }
 
+        /// <inheritdoc />
         protected override WebSocketParameters GetWebSocketParameters(string address)
         {
             var parameters = base.GetWebSocketParameters(address);
 
-            if (AuthenticationProvider != null)
-                ((BullishAuthenticationProvider)AuthenticationProvider!).SetSocketAuthHeaders(parameters.Headers);
+            if (parameters.Uri.AbsolutePath.EndsWith(PrivateDataPath, StringComparison.Ordinal) && AuthenticationProvider is { } authenticationProvider)
+            {
+                // Refresh or logout may update the cookie while the transport builds the handshake.
+                parameters.Headers = new ConcurrentDictionary<string, string>(parameters.Headers, StringComparer.OrdinalIgnoreCase);
+                authenticationProvider.SetSocketAuthHeaders(parameters.Headers);
+            }
 
             return parameters;
         }
 
-        protected override async Task<CallResult<SocketConnection>> GetSocketConnection(string address, bool authenticated, bool dedicatedRequestConnection, CancellationToken ct, string? topic = null, int individualSubscriptionCount = 1)
+        /// <inheritdoc />
+        protected override async Task<CallResult<SocketConnection>> GetSocketConnection(string address, bool authenticated, bool dedicatedRequestConnection, CancellationToken ct, IMessageProcessor? processor, string? topic = null, int individualSubscriptionCount = 1)
         {
-            if (authenticated && AuthenticationProvider != null)
-                await ((BullishAuthenticationProvider)AuthenticationProvider!).EnsureAuthorizedAsync(ClientOptions.Environment).ConfigureAwait(false);
+            if (authenticated && AuthenticationProvider is { } authenticationProvider)
+                await authenticationProvider.EnsureAuthorizedAsync(ClientOptions.Environment, cancellationToken: ct).ConfigureAwait(false);
 
-            return await base.GetSocketConnection(address, authenticated, dedicatedRequestConnection, ct, topic, individualSubscriptionCount);
+            return await base.GetSocketConnection(address, authenticated, dedicatedRequestConnection, ct, processor, topic, individualSubscriptionCount).ConfigureAwait(false);
         }
 
+        /// <inheritdoc />
+        protected override bool SubscriptionsAreCompatible(Subscription existingSubscription, Subscription newSubscription)
+        {
+            // Private events route by data type. An empty snapshot has no account ID to route by.
+            if (existingSubscription is IBullishAccountSubscription existing && newSubscription is IBullishAccountSubscription next
+                && existing.TradingAccountId != next.TradingAccountId)
+                return false;
+
+            return base.SubscriptionsAreCompatible(existingSubscription, newSubscription);
+        }
+
+        /// <inheritdoc />
         protected override async Task<Uri?> GetReconnectUriAsync(ISocketConnection connection)
         {
-            if (connection.HasAuthenticatedSubscription && AuthenticationProvider != null)
-                await ((BullishAuthenticationProvider)AuthenticationProvider!).EnsureAuthorizedAsync(ClientOptions.Environment).ConfigureAwait(false);
+            if (connection.HasAuthenticatedSubscription && AuthenticationProvider is { } authenticationProvider)
+                await authenticationProvider.EnsureAuthorizedAsync(ClientOptions.Environment).ConfigureAwait(false);
 
             return await base.GetReconnectUriAsync(connection).ConfigureAwait(false);
         }
@@ -109,6 +167,19 @@ namespace Bullish.Net.Clients.ExchangeApi
             => AuthenticationProvider == null
                 ? Task.FromResult(new HttpResult { Exchange = BullishExchange.ExchangeName })
                 : AuthenticationProvider.LogoutAsync(ClientOptions.Environment, ct);
+
+        /// <summary>Allows a final in-flight update for a topic just released on this socket.</summary>
+        internal void TrackReleasedTopic(SocketConnection connection, string topic)
+        {
+            var now = System.Environment.TickCount64;
+            var topics = _recentlyUnsubscribedTopics.GetOrCreateValue(connection);
+            if (topics.Count >= 256)
+                foreach (var entry in topics)
+                    if (entry.Value < now)
+                        topics.TryRemove(entry);
+
+            topics[topic] = now + 5_000;
+        }
 
         /// <inheritdoc />
         public async Task<WebSocketResult<UpdateSubscription>> SubscribeToTickerUpdatesAsync(string symbol, Action<DataEvent<BullishTicker>> onMessage, CancellationToken ct = default)
@@ -161,6 +232,12 @@ namespace Bullish.Net.Clients.ExchangeApi
 
             var internalHandler = new Action<DateTime, string?, BullishSubscriptionEvent<BullishOrderBook>>((receiveTime, originalData, data) =>
             {
+                if (bboOnly)
+                {
+                    data.Data.Bids = data.Data.Level1Bid ?? [];
+                    data.Data.Asks = data.Data.Level1Ask ?? [];
+                }
+
                 var timestamp = data.Data.Timestamp;
                 UpdateTimeOffset(timestamp);
 
@@ -197,7 +274,7 @@ namespace Bullish.Net.Clients.ExchangeApi
             });
 
             var subscription = new BullishSubscription<BullishAccountAsset[]>(_logger, "assetAccounts", null, internalHandler, true, "V1TAAssetAccount", tradingAccountId, serverSideUnsubscribe: true);
-            return SubscribeAsync(ClientOptions.Environment.SocketClientPrivateAddress.AppendPath("/trading-api/v1/private-data"), subscription, ct);
+            return SubscribeAsync(ClientOptions.Environment.SocketClientPrivateAddress.AppendPath(PrivateDataPath), subscription, ct);
         }
 
         /// <inheritdoc />
@@ -220,7 +297,7 @@ namespace Bullish.Net.Clients.ExchangeApi
             });
 
             var subscription = new BullishSubscription<BullishOrder[]>(_logger, "orders", null, internalHandler, true, "V1TAOrder", tradingAccountId, serverSideUnsubscribe: true);
-            return SubscribeAsync(ClientOptions.Environment.SocketClientPrivateAddress.AppendPath("/trading-api/v1/private-data"), subscription, ct);
+            return SubscribeAsync(ClientOptions.Environment.SocketClientPrivateAddress.AppendPath(PrivateDataPath), subscription, ct);
         }
 
         /// <inheritdoc />
@@ -243,7 +320,30 @@ namespace Bullish.Net.Clients.ExchangeApi
             });
 
             var subscription = new BullishSubscription<BullishUserTrade[]>(_logger, "trades", null, internalHandler, true, "V1TATrade", tradingAccountId, serverSideUnsubscribe: true);
-            return SubscribeAsync(ClientOptions.Environment.SocketClientPrivateAddress.AppendPath("/trading-api/v1/private-data"), subscription, ct);
+            return SubscribeAsync(ClientOptions.Environment.SocketClientPrivateAddress.AppendPath(PrivateDataPath), subscription, ct);
+        }
+        /// <inheritdoc />
+        public Task<WebSocketResult<UpdateSubscription>> SubscribeToDerivativePositionUpdatesAsync(string tradingAccountId, Action<DataEvent<BullishDerivativePosition[]>> onMessage, CancellationToken ct = default)
+        {
+            var internalHandler = new Action<DateTime, string?, BullishSubscriptionEvent<BullishDerivativePosition[]>>((receiveTime, originalData, data) =>
+            {
+                var timestamp = data.Data.Max(c => c.PublishedAtTimestamp ?? c.UpdatedAtTimestamp);
+                if (timestamp != null)
+                    UpdateTimeOffset(timestamp.Value);
+
+                var dataEvent = new DataEvent<BullishDerivativePosition[]>(BullishExchange.ExchangeName, data.Data, receiveTime, originalData)
+                    .WithUpdateType(data.Action.ToSocketUpdateType())
+                    .WithStreamId(data.Channel);
+
+                if (timestamp != null)
+                    dataEvent = dataEvent.WithDataTimestamp(timestamp.Value, GetTimeOffset());
+
+                onMessage(dataEvent);
+            });
+
+            var subscription = new BullishSubscription<BullishDerivativePosition[]>(_logger, "derivativesPositionsV2", null, internalHandler, true,
+                "V1TADerivativesPosition", tradingAccountId, serverSideUnsubscribe: true);
+            return SubscribeAsync(ClientOptions.Environment.SocketClientPrivateAddress.AppendPath(PrivateDataPath), subscription, ct);
         }
         #endregion
 
