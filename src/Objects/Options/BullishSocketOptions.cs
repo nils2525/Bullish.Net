@@ -16,6 +16,7 @@ namespace Bullish.Net.Objects.Options
             Environment = BullishEnvironment.Live,
             SocketSubscriptionsCombineTarget = 200,
             SocketIndividualSubscriptionCombineTarget = 100,
+            ConnectDelayAfterRateLimited = TimeSpan.FromMinutes(1),
             MaxSocketConnections = 100,
         };
 
@@ -36,6 +37,7 @@ namespace Bullish.Net.Objects.Options
         {
             targetOptions = base.Set<BullishSocketOptions>(targetOptions);
             targetOptions.SocketIndividualSubscriptionCombineTarget = SocketIndividualSubscriptionCombineTarget;
+            targetOptions.ConnectDelayAfterRateLimited = ConnectDelayAfterRateLimited;
             targetOptions.ExchangeOptions = ExchangeOptions.Set(targetOptions.ExchangeOptions);
             return targetOptions;
         }

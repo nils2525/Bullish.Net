@@ -35,6 +35,7 @@ namespace Bullish.Net.Converters
     [JsonSerializable(typeof(BullishPagedResult<BullishTransfer>))]
     [JsonSerializable(typeof(BullishPagedResult<BullishUserTrade>))]
     [JsonSerializable(typeof(BullishPagedLinks))]
+    [JsonSerializable(typeof(BullishRestOrderBook))]
     [JsonSerializable(typeof(BullishSelfHostedWalletVerification[]))]
     [JsonSerializable(typeof(BullishSelfHostedWalletVerificationInstruction))]
     [JsonSerializable(typeof(BullishSymbol[]))]
@@ -42,6 +43,7 @@ namespace Bullish.Net.Converters
     [JsonSerializable(typeof(BullishTicker[]))]
     [JsonSerializable(typeof(BullishTradingAccount))]
     [JsonSerializable(typeof(BullishTradingAccount[]))]
+    [JsonSerializable(typeof(BullishTradingStatusResponse))]
     [JsonSerializable(typeof(BullishTransfer[]))]
     [JsonSerializable(typeof(BullishUnderlyingAsset))]
     [JsonSerializable(typeof(BullishUserTrade))]
@@ -56,6 +58,7 @@ namespace Bullish.Net.Converters
     [JsonSerializable(typeof(BullishSubscriptionEvent<BullishOrderBook>))]
     [JsonSerializable(typeof(BullishSubscriptionEvent<BullishAccountAsset[]>))]
     [JsonSerializable(typeof(BullishSubscriptionEvent<BullishOrder[]>))]
+    [JsonSerializable(typeof(BullishSubscriptionEvent<BullishDerivativePosition[]>))]
     [JsonSerializable(typeof(BullishSubscriptionEvent<BullishUserTrade[]>))]
     [JsonSerializable(typeof(Parameters))]
     internal partial class BullishSourceGenerationContext : JsonSerializerContext

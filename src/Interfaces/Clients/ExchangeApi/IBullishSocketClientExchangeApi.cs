@@ -45,5 +45,11 @@ namespace Bullish.Net.Interfaces.Clients.ExchangeApi
         /// <para><a href="https://docs.exchange.bullish.com/websocket/private/private-data#operation-receive-receive-trades" /></para>
         /// </summary>
         Task<WebSocketResult<UpdateSubscription>> SubscribeToUserTradeUpdatesAsync(string tradingAccountId, Action<DataEvent<BullishUserTrade[]>> onMessage, CancellationToken ct = default);
+
+        /// <summary>
+        /// Subscribe to account-scoped derivative position snapshots and updates.
+        /// <para><a href="https://docs.exchange.bullish.com/websocket/api/ws-private-data/operation-receive-derivativesPositionsV2" /></para>
+        /// </summary>
+        Task<WebSocketResult<UpdateSubscription>> SubscribeToDerivativePositionUpdatesAsync(string tradingAccountId, Action<DataEvent<BullishDerivativePosition[]>> onMessage, CancellationToken ct = default);
     }
 }

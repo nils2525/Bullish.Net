@@ -17,6 +17,13 @@ namespace Bullish.Net.Interfaces.Clients.ExchangeApi
         Task<HttpResult<DateTime>> GetServerTimeAsync(CancellationToken ct = default);
 
         /// <summary>
+        /// Gets the exchange-wide trading status and the actions permitted during a halt.
+        /// <para><a href="https://docs.exchange.bullish.com/rest/api/get-trading-status" /></para>
+        /// </summary>
+        /// <param name="ct">Cancellation token.</param>
+        Task<HttpResult<BullishTradingStatusResponse>> GetTradingStatusAsync(CancellationToken ct = default);
+
+        /// <summary>
         /// Get markets
         /// <para><a href="https://docs.exchange.bullish.com/rest/api/get-markets" /></para>
         /// </summary>
@@ -43,6 +50,14 @@ namespace Bullish.Net.Interfaces.Clients.ExchangeApi
         /// </summary>
         /// <param name="ct">Cancellation token</param>
         Task<HttpResult<BullishTicker>> GetTickerAsync(string symbol, CancellationToken ct = default);
+
+        /// <summary>
+        /// Gets the market order book, including the best bid and ask when present.
+        /// <para><a href="https://docs.exchange.bullish.com/rest/api/get-market-order-book" /></para>
+        /// </summary>
+        /// <param name="symbol">Market symbol.</param>
+        /// <param name="ct">Cancellation token.</param>
+        Task<HttpResult<BullishRestOrderBook>> GetOrderBookAsync(string symbol, CancellationToken ct = default);
 
         /// <summary>
         /// Get the index price for an asset.

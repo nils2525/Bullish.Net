@@ -140,6 +140,19 @@ namespace Bullish.Net.Objects.Models
         public DateTime? UpdatedAtTimestamp { get; set; }
 
         /// <summary>
+        /// ["<c>eventType</c>"] Reason for a WebSocket position update.
+        /// </summary>
+        [JsonPropertyName("eventType")]
+        public string? EventType { get; set; }
+
+        /// <summary>
+        /// ["<c>publishedAtTimestamp</c>"] WebSocket publication timestamp.
+        /// </summary>
+        [JsonPropertyName("publishedAtTimestamp")]
+        [JsonConverter(typeof(DateTimeConverter))]
+        public DateTime? PublishedAtTimestamp { get; set; }
+
+        /// <summary>
         /// ["<c>greeks</c>"] Position greeks
         /// </summary>
         [JsonPropertyName("greeks")]

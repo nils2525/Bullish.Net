@@ -12,7 +12,8 @@ namespace Bullish.Net.Objects.Sockets
         public BullishQueryBase(BullishSocketRequest request, string listenerIdentifier, bool authenticated, int weight = 1)
             : base(request, authenticated, weight)
         {
-            MessageRouter = MessageRouter.CreateForQuery<T>(new[] { listenerIdentifier, "error" }, HandleMessage);
+            // Rejections carry the same ID as successful responses. A shared error route can fail an unrelated in-flight query.
+            MessageRouter = MessageRouter.CreateForQuery<T>(listenerIdentifier, HandleMessage);
         }
 
         public BullishQueryBase(BullishSocketRequest request, bool authenticated, int weight = 1)
@@ -21,8 +22,8 @@ namespace Bullish.Net.Objects.Sockets
 
         public CallResult<T> HandleMessage(SocketConnection connection, DateTime receiveTime, string? originalData, T message)
         {
-            if (message is BullishSocketResponse res && res.Error != null)
-                return CallResult.Fail<T>(new ServerError(res.Error.Code, new(CryptoExchange.Net.Objects.Errors.ErrorType.Unknown, res.Error.Message)));
+            if (message is BullishSocketResponse { Error: { } error })
+                return CallResult.Fail<T>(new ServerError(error.Code, new(CryptoExchange.Net.Objects.Errors.ErrorType.Unknown, error.Message ?? error.ErrorCodeName)));
 
             return CallResult.Ok(message, originalData);
         }

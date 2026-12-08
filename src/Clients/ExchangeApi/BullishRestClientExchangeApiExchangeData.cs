@@ -29,6 +29,13 @@ namespace Bullish.Net.Clients.ExchangeApi
             return result.As(result.Data.Timestamp);
         }
 
+        /// <inheritdoc />
+        public Task<HttpResult<BullishTradingStatusResponse>> GetTradingStatusAsync(CancellationToken ct = default)
+        {
+            var request = _definitions.GetOrCreate(HttpMethod.Get, "/v1/status", BullishExchange.RateLimiter.Generic, 1, false);
+            return _baseClient.SendAsync<BullishTradingStatusResponse>(request, null, ct);
+        }
+
         #endregion
 
         #region Get Symbols
@@ -61,6 +68,13 @@ namespace Bullish.Net.Clients.ExchangeApi
             var request = _definitions.GetOrCreate(HttpMethod.Get, $"/v1/markets/{symbol}/tick", BullishExchange.RateLimiter.Generic, 1, false);
             var result = await _baseClient.SendAsync<BullishTicker>(request, null, ct).ConfigureAwait(false);
             return result;
+        }
+
+        /// <inheritdoc />
+        public Task<HttpResult<BullishRestOrderBook>> GetOrderBookAsync(string symbol, CancellationToken ct = default)
+        {
+            var request = _definitions.GetOrCreate(HttpMethod.Get, $"/v1/markets/{symbol}/orderbook/hybrid", BullishExchange.RateLimiter.Generic, 1, false);
+            return _baseClient.SendAsync<BullishRestOrderBook>(request, null, ct);
         }
 
         /// <inheritdoc />

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Bullish.Net.Clients;
 using Bullish.Net.Clients.ExchangeApi;
 using Bullish.Net.Objects.Models;
@@ -12,9 +12,7 @@ namespace Bullish.Net
 {
     internal class BullishAuthenticationProvider : AuthenticationProvider<HMACCredential>
     {
-        // JWTs are valid for 24h server-side. Use a shorter local TTL so cache rot during
-        // normal operation is bounded; reconnect-driven refresh (see BullishSocketClientExchangeApi)
-        // handles the case where the server invalidates a token earlier than its declared TTL.
+        // Bullish JWTs last 24 hours. REST requests and socket handshakes recheck this shorter local lifetime.
         private static readonly TimeSpan JwtTtl = TimeSpan.FromHours(12);
 
         private static object _nonceLock = new();
@@ -22,7 +20,8 @@ namespace Bullish.Net
         private static long _lastSignedRequestNonce = 0;
 
         private readonly object _authLock = new();
-        private readonly ConcurrentDictionary<IDictionary<string, string>, byte> _trackedSocketHeaders = new(ReferenceEqualityComparer.Instance);
+        // A closed connection must not keep its handshake headers or JWT alive through this provider.
+        private readonly ConditionalWeakTable<IDictionary<string, string>, BullishAuthenticationProvider> _trackedSocketHeaders = new();
         private readonly SemaphoreSlim _authSemaphore = new(1, 1);
         private readonly ApiProxy? _proxy;
 
@@ -121,7 +120,7 @@ namespace Bullish.Net
             Volatile.Write(ref _authData, null);
             _jwtValidUntil = DateTime.MinValue;
 
-            foreach (var headers in _trackedSocketHeaders.Keys)
+            foreach (var (headers, _) in _trackedSocketHeaders)
                 headers.Remove("Cookie");
         }
 
@@ -160,13 +159,8 @@ namespace Bullish.Net
 
         public void SetSocketAuthHeaders(IDictionary<string, string> headers)
         {
-            _trackedSocketHeaders.TryAdd(headers, 0);
+            _trackedSocketHeaders.TryAdd(headers, this);
             SetSocketAuthCookie(headers);
-        }
-
-        public void UntrackSocketHeaders(IDictionary<string, string> headers)
-        {
-            _trackedSocketHeaders.TryRemove(headers, out _);
         }
 
         public void ClearAuthorization()
@@ -204,9 +198,10 @@ namespace Bullish.Net
             }
         }
 
-        public async Task EnsureAuthorizedAsync(BullishEnvironment environment, bool forceRefresh = false)
+        /// <summary>Obtains or reuses the JWT for the provided environment.</summary>
+        public async Task EnsureAuthorizedAsync(BullishEnvironment environment, bool forceRefresh = false, CancellationToken cancellationToken = default)
         {
-            await _authSemaphore.WaitAsync().ConfigureAwait(false);
+            await _authSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 string? previousToken;
@@ -224,7 +219,7 @@ namespace Bullish.Net
                 {
                     try
                     {
-                        await LogoutTokenAsync(environment, previousToken).ConfigureAwait(false);
+                        await LogoutTokenAsync(environment, previousToken, cancellationToken).ConfigureAwait(false);
                     }
                     catch
                     {
@@ -233,7 +228,14 @@ namespace Bullish.Net
                 }
 
                 using var client = new BullishRestClient(o => { o.Environment = environment; o.ApiCredentials = ApiCredentials; o.Proxy = CopyProxy(_proxy); });
-                var result = await client.ExchangeApi.Account.LoginHmac().ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await client.ExchangeApi.Account.LoginHmac(cancellationToken).ConfigureAwait(false);
+                // Bullish rejects a login if its signed timestamp is more than five seconds old.
+                // A fresh signature can recover a delayed request without retrying permission failures.
+                var loginErrorMessage = result.Error?.Message ?? result.Error?.ErrorDescription;
+                if (!result.Success && loginErrorMessage?.Contains("Provided timestamp is invalid", StringComparison.OrdinalIgnoreCase) == true)
+                    result = await client.ExchangeApi.Account.LoginHmac(cancellationToken).ConfigureAwait(false);
+
                 if (!result.Success)
                     throw new Exception($"Failed to authenticate: {result.Error}");
 
@@ -243,7 +245,7 @@ namespace Bullish.Net
                     _jwtValidUntil = DateTime.UtcNow.Add(JwtTtl);
 
                     var cookieValue = "JWT_COOKIE=" + result.Data.Token;
-                    foreach (var headers in _trackedSocketHeaders.Keys)
+                    foreach (var (headers, _) in _trackedSocketHeaders)
                         headers["Cookie"] = cookieValue;
                 }
             }
